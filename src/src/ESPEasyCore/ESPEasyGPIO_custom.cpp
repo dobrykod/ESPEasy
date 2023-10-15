@@ -398,6 +398,42 @@ struct DoorType : public InputType
   bool Gets_Closed() { return Gets_Low(); }
 };
 
+struct PirSensorSatelLuna;
+std::list<PirSensorSatelLuna*> pirSensors;
+
+struct PirSensorSatelLuna
+{
+  PirSensorSatelLuna(String name, uint8_t detection_pin, uint8_t LED_pin) :
+    name      (name),
+    detection (name, detection_pin),
+    LED       (name + "_LED", LED_pin)
+  {
+    pirSensors.push_back(this);
+  }
+  
+  void LED_Off()
+  {
+    LED.Write(1);
+  }
+  
+  virtual void update(bool nightlight)
+  {
+    if(detection.Gets_High())
+    {
+      if(nightlight)
+        LED.Write(0);
+    }
+    else if(detection.Gets_Low())
+    {
+      LED.Write(1, 30);
+    }
+  }
+  
+  String name;
+  InputType detection;
+  OutputType LED;
+};
+
 struct RollerShutter;
 std::list<RollerShutter*> shutters;
 
@@ -528,9 +564,13 @@ const uint16_t Kominek_Przycisk_Prawy_Pin = 80;
 const uint16_t Poddasze_Przycisk_2_Pin = 97;
 const uint16_t Garaz_Przycisk_Prawy_Pin = 98;
 const uint16_t Furtka_Przycisk_Pin = 99;
+const uint16_t Wiatrolap_PIR_LED_Pin = 100;
+const uint16_t Wiatrolap_PIR_Pin = 101;
+const uint16_t Poddasze_PIR_Pin = 102;
 const uint16_t Wiatrolap_Przycisk_4_Pin = 103; // Prawy środkowy
 const uint16_t Wiatrolap_Przycisk_2_Pin = 104; // Prawy górny
 const uint16_t Wiatrolap_Przycisk_3_Pin = 105; // Lewy środkowy
+const uint16_t Poddasze_PIR_LED_Pin = 106;
 const uint16_t Wiata_Drzwi_Pin = 108;
 const uint16_t Spare_1_Pin = 117;
 const uint16_t Spare_2_Pin = 118;
@@ -545,7 +585,8 @@ const std::vector<uint8_t> Furtka_Code = {0,0,1,1,0,1};
 #define CREATE_BUTTON(name) ButtonType name(#name, CONCAT(name, _Pin))
 #define CREATE_MORSE(name) MorseButtonType name(#name, CONCAT(name, _Pin))
 #define CREATE_DOOR(name) DoorType name(#name, CONCAT(name, _Pin))
-#define CREATE_SHUTTER(name, motor_up, motor_down, button_up, button_down) RollerShutter CONCAT(, name)(#name, motor_up, motor_down, button_up, button_down)
+#define CREATE_SHUTTER(name, motor_up, motor_down, button_up, button_down) RollerShutter name(#name, motor_up, motor_down, button_up, button_down)
+#define CREATE_PIR(name) PirSensorSatelLuna name(#name, CONCAT(name, _Pin), CONCAT(name, _LED_Pin))
 
 CREATE_OUTPUT(Spare_1);
 CREATE_OUTPUT(Spare_2);
@@ -578,7 +619,7 @@ CREATE_BUTTON(Garaz_Przycisk_Prawy);
 CREATE_BUTTON(Wiata_Przycisk);
 CREATE_BUTTON(Kominek_Przycisk_Lewy);
 CREATE_BUTTON(Kominek_Przycisk_Prawy);
-CREATE_MORSE (Schody_Przycisk_Lewy_Parter);
+CREATE_BUTTON(Schody_Przycisk_Lewy_Parter);
 CREATE_BUTTON(Schody_Przycisk_Prawy_Parter);
 CREATE_BUTTON(Schody_Przycisk_Lewy_Poddasze);
 CREATE_BUTTON(Schody_Przycisk_Prawy_Poddasze);
@@ -597,6 +638,9 @@ CREATE_SHUTTER(Poddasze_Roleta_S,124, 123, 28, 27);
 CREATE_SHUTTER(Poddasze_Roleta_N,121, 122, 26, 25);
 CREATE_SHUTTER(Salon_Roleta,     114, 113, 23, 24);
 CREATE_SHUTTER(Jadalnia_Roleta,  112, 111, 21, 22);
+
+CREATE_PIR(Wiatrolap_PIR);
+CREATE_PIR(Poddasze_PIR);
 
 bool muted = false;
 
@@ -727,6 +771,9 @@ void GPIO_Monitor10xSec_MyHome()
 
     for(auto shutter : shutters)
       shutter->Stop();
+      
+    for (auto sensor : pirSensors)
+      sensor->LED_Off();
   }
 
   MCP_Read_All_Pins();
@@ -734,12 +781,18 @@ void GPIO_Monitor10xSec_MyHome()
   for (auto input : inputs)
     input->update();
 
+  for (auto sensor : pirSensors)
+    sensor->update(nightlight);
+
   MCP_Send_All_Events();
 
   if(nightlight_changed)
   {
     if(nightlight == false)
       osw_wylacz();
+      
+    for (auto sensor : pirSensors)
+      sensor->LED_Off();
   }
 
   if(nightlight)
