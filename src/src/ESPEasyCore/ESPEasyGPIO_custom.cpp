@@ -652,7 +652,7 @@ void ring(String args = "")
 
 void furtka(String args = "")
 {
-  Furtka_Zamek.Pulse_Milliseconds(10);
+  Furtka_Zamek.Pulse_Milliseconds(20);
   Wiatrolap_LED.Blink();
 }
 
