@@ -210,9 +210,19 @@ struct OutputType
     }
   }
 
+  int8_t Read() const
+  {
+    const int8_t state = GPIO_MCP_Read(pin);
+    if (state < 0)
+      addLogMove(LOG_LEVEL_ERROR, strformat(F("MCP23017: output read failed on pin %u"), pin));
+    return state;
+  }
+
   void Toogle()
   {
-    Write(MCP_Get_Latest(pin) == 0 ? 1 : 0);
+    const int8_t state = Read();
+    if (state >= 0)
+      Write(!state);
   }
 
   String name;
@@ -247,16 +257,19 @@ struct BlinkingLight : OutputType
 
   void Toogle()
   {
-    Write(!(blinking ? restore : MCP_Get_Latest(pin)));
+    const int8_t state = blinking ? restore : Read();
+    if (state >= 0)
+      Write(!state);
   }
 
   void Blink(int duration_ms = 300)
   {
     if (!blinking)
     {
-      restore = MCP_Get_Latest(pin);
-      if (!Write_Pin(!restore))
+      const int8_t state = Read();
+      if (state < 0 || !Write_Pin(!state))
         return;
+      restore = state;
       blinking = true;
     }
     restoreAt = millis() + duration_ms;
