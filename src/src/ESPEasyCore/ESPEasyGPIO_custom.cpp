@@ -647,6 +647,22 @@ struct RollerShutter
     motor_up.Write(0);
   }
 
+  void Update_Buttons()
+  {
+    // Preserve up-button priority when both buttons change in the same poll.
+    const bool up = button_up.Gets_Pressed() || button_up.Gets_Released();
+    const auto &button = up ? button_up : button_down;
+    if (button.Gets_Pressed() || button.Was_Long_Click() || button.Was_Double_Click())
+    {
+      if (up)
+        Move_Up();
+      else
+        Move_Down();
+    }
+    else if (button.Gets_Released())
+      Stop();
+  }
+
   void Event(String args)
   {
     if(args == "config")
@@ -1070,31 +1086,8 @@ static void Handle_Doorbell_Switch()
 
 static void Handle_Shutter_Switches()
 {
-  for(auto shutter : shutters)
-  {
-    if(shutter->button_up.Gets_Released())
-    {
-      if(shutter->button_up.Was_Long_Click() || shutter->button_up.Was_Double_Click())
-        shutter->Move_Up(60);
-      else
-        shutter->Stop();
-    }
-    else if(shutter->button_up.Gets_Pressed())
-    {
-      shutter->Move_Up();
-    }
-    else if(shutter->button_down.Gets_Released())
-    {
-      if(shutter->button_down.Was_Long_Click() || shutter->button_down.Was_Double_Click())
-        shutter->Move_Down(60);
-      else
-        shutter->Stop();
-    }
-    else if(shutter->button_down.Gets_Pressed())
-    {
-      shutter->Move_Down();
-    }
-  }
+  for (auto shutter : shutters)
+    shutter->Update_Buttons();
 }
 
 #endif
