@@ -642,12 +642,22 @@ CREATE_SHUTTER(Jadalnia_Roleta,  112, 111, 21, 22);
 CREATE_PIR(Wiatrolap_PIR);
 CREATE_PIR(Poddasze_PIR);
 
-bool muted = false;
+bool doorbell_switch_enabled    = true;
+bool garage_door_switch_enabled = true;
+bool light_switches_enabled     = true;
+bool shutter_switches_enabled   = false;
+
+void Switch_Event(bool & enabled, const String & args)
+{
+  if(args == "enable")
+    enabled = true;
+  else if(args == "disable")
+    enabled = false;
+}
 
 void ring(String args = "")
 {
-  if(muted == false)
-    Dzwonek.Pulse_Milliseconds(150);
+  Dzwonek.Pulse_Milliseconds(150);
 }
 
 void furtka(String args = "")
@@ -717,12 +727,14 @@ std::map<String, std::function<void(String)>> event_callbacks =
   {"parter_up",      parter_up                                          },
   {"parter_down",    parter_down                                        },
 
-  {"mute",           [&](String args) { muted = true;                  }},
-  {"unmute",         [&](String args) { muted = false;                 }},
+  {"brama_gar",      brama_gar                                          },
+  {"furtka",         furtka                                             },
   {"ring",           ring                                               },
 
-  {"furtka",         furtka                                             },
-  {"brama_gar",      brama_gar                                          }
+  {"doorbell_switch",    [](String args) { Switch_Event(doorbell_switch_enabled,    args); }},
+  {"garage_door_switch", [](String args) { Switch_Event(garage_door_switch_enabled, args); }},
+  {"light_switches",     [](String args) { Switch_Event(light_switches_enabled,     args); }},
+  {"shutter_switches",   [](String args) { Switch_Event(shutter_switches_enabled,   args); }}
 };
 
 // It is used to decide about using lights.
@@ -838,87 +850,99 @@ void GPIO_Monitor10xSec_MyHome()
       Garaz_LED_1.Write(1);
   }
 
-  if(Kominek_Przycisk_Lewy.Gets_Pressed())
-    Korytarz_LED.Toogle();
-
-  if(Kominek_Przycisk_Prawy.Gets_Pressed())
-    Wiatrolap_LED.Toogle();
-
-  if(Wiatrolap_Przycisk_5.Gets_Pressed())
-    Wiatrolap_LED.Toogle();
-
-  if(// Press two buttons at the same time
-    (Wiatrolap_Przycisk_1.Gets_Pressed() && Wiatrolap_Przycisk_3.Is_Pressed()) ||
-    (Wiatrolap_Przycisk_3.Gets_Pressed() && Wiatrolap_Przycisk_1.Is_Pressed())
-    )
+  if(garage_door_switch_enabled)
   {
-    furtka();
+    if(Garaz_Przycisk_Prawy.Gets_Pressed())
+      brama_gar();
   }
 
-  if(Kotlownia_Przycisk.Gets_Pressed())
-    Kotlownia_LED.Toogle();
-
-  if(Garaz_Przycisk_Lewy.Press_Duration() == 10)
-    Garaz_LED_2.Toogle();
-  else if(Garaz_Przycisk_Lewy.Gets_Released() && Garaz_Przycisk_Lewy.Was_Long_Click(1000) == false)
-    Garaz_LED_1.Toogle();
-
-  if(Garaz_Przycisk_Prawy.Gets_Pressed())
-    brama_gar();
-
-  if(Wiata_Przycisk.Gets_Pressed())
-    Wiata_LED.Toogle();
-
-  if(Schody_Przycisk_Lewy_Parter.Gets_Pressed())
-    Schody_LED.Toogle();
-
-  if(Schody_Przycisk_Prawy_Parter.Gets_Pressed())
-    Korytarz_LED.Toogle();
-
-  if(Schody_Przycisk_Lewy_Poddasze.Gets_Pressed())
-    Schody_LED.Toogle();
-
-  if(Schody_Przycisk_Prawy_Poddasze.Gets_Pressed())
-    Poddasze_LED.Toogle();
-
-  if(Poddasze_Przycisk_1.Gets_Pressed() || Poddasze_Przycisk_2.Gets_Pressed())
-    Poddasze_LED.Toogle();
-
-  if(Furtka_Przycisk.Gets_Pressed())
+  if(light_switches_enabled)
   {
-    Furtka_LED.Pulse_Milliseconds(200);
-    if(Furtka_Przycisk.press_durations.size() == 0)
-      ring();
-  }
-  else if(Furtka_Przycisk.Gets_Released())
-  {
-    if(Furtka_Przycisk.check(Furtka_Code))
+    if(Kominek_Przycisk_Lewy.Gets_Pressed())
+      Korytarz_LED.Toogle();
+
+    if(Kominek_Przycisk_Prawy.Gets_Pressed())
+      Wiatrolap_LED.Toogle();
+
+    if(Wiatrolap_Przycisk_5.Gets_Pressed())
+      Wiatrolap_LED.Toogle();
+
+    if(// Press two buttons at the same time
+      (Wiatrolap_Przycisk_1.Gets_Pressed() && Wiatrolap_Przycisk_3.Is_Pressed()) ||
+      (Wiatrolap_Przycisk_3.Gets_Pressed() && Wiatrolap_Przycisk_1.Is_Pressed())
+      )
+    {
       furtka();
+    }
+
+    if(Kotlownia_Przycisk.Gets_Pressed())
+      Kotlownia_LED.Toogle();
+
+    if(Garaz_Przycisk_Lewy.Press_Duration() == 10)
+      Garaz_LED_2.Toogle();
+    else if(Garaz_Przycisk_Lewy.Gets_Released() && Garaz_Przycisk_Lewy.Was_Long_Click(1000) == false)
+      Garaz_LED_1.Toogle();
+
+    if(Wiata_Przycisk.Gets_Pressed())
+      Wiata_LED.Toogle();
+
+    if(Schody_Przycisk_Lewy_Parter.Gets_Pressed())
+      Schody_LED.Toogle();
+
+    if(Schody_Przycisk_Prawy_Parter.Gets_Pressed())
+      Korytarz_LED.Toogle();
+
+    if(Schody_Przycisk_Lewy_Poddasze.Gets_Pressed())
+      Schody_LED.Toogle();
+
+    if(Schody_Przycisk_Prawy_Poddasze.Gets_Pressed())
+      Poddasze_LED.Toogle();
+
+    if(Poddasze_Przycisk_1.Gets_Pressed() || Poddasze_Przycisk_2.Gets_Pressed())
+      Poddasze_LED.Toogle();
   }
 
-  for(auto shutter : shutters)
+  if(doorbell_switch_enabled)
   {
-    if(shutter->button_up.Gets_Released())
+    if(Furtka_Przycisk.Gets_Pressed())
     {
-      if(shutter->button_up.Was_Long_Click() || shutter->button_up.Was_Double_Click())
-        shutter->Move_Up(60);
-      else
-        shutter->Stop();
+      Furtka_LED.Pulse_Milliseconds(200);
+      if(Furtka_Przycisk.press_durations.size() == 0)
+        ring();
     }
-    else if(shutter->button_up.Gets_Pressed())
+    else if(Furtka_Przycisk.Gets_Released())
     {
-      shutter->Move_Up();
+      if(Furtka_Przycisk.check(Furtka_Code))
+        furtka();
     }
-    else if(shutter->button_down.Gets_Released())
+  }
+
+  if(shutter_switches_enabled)
+  {
+    for(auto shutter : shutters)
     {
-      if(shutter->button_down.Was_Long_Click() || shutter->button_down.Was_Double_Click())
-        shutter->Move_Down(60);
-      else
-        shutter->Stop();
-    }
-    else if(shutter->button_down.Gets_Pressed())
-    {
-      shutter->Move_Down();
+      if(shutter->button_up.Gets_Released())
+      {
+        if(shutter->button_up.Was_Long_Click() || shutter->button_up.Was_Double_Click())
+          shutter->Move_Up(60);
+        else
+          shutter->Stop();
+      }
+      else if(shutter->button_up.Gets_Pressed())
+      {
+        shutter->Move_Up();
+      }
+      else if(shutter->button_down.Gets_Released())
+      {
+        if(shutter->button_down.Was_Long_Click() || shutter->button_down.Was_Double_Click())
+          shutter->Move_Down(60);
+        else
+          shutter->Stop();
+      }
+      else if(shutter->button_down.Gets_Pressed())
+      {
+        shutter->Move_Down();
+      }
     }
   }
 #endif
