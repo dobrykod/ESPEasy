@@ -6,9 +6,9 @@
 
 // Register devices only after these containers have been constructed.
 PinNamesMap pinNames;
-std::list<InputType*> inputs;
-std::list<PirSensorSatelLuna*> pirSensors;
-std::list<RollerShutter*> shutters;
+std::vector<InputType*> inputs;
+std::vector<PirSensorSatelLuna*> pirSensors;
+std::vector<RollerShutter*> shutters;
 
 void log(String text)
 {

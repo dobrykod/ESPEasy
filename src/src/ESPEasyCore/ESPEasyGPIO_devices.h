@@ -172,7 +172,7 @@ private:
 };
 
 struct InputType;
-extern std::list<InputType*> inputs;
+extern std::vector<InputType*> inputs;
 
 struct InputType
 {
@@ -423,7 +423,7 @@ void Update_Door_Light(const Door &door, Light &light, int timeoutSeconds)
 }
 
 struct PirSensorSatelLuna;
-extern std::list<PirSensorSatelLuna*> pirSensors;
+extern std::vector<PirSensorSatelLuna*> pirSensors;
 
 struct PirSensorSatelLuna
 {
@@ -459,7 +459,7 @@ struct PirSensorSatelLuna
 };
 
 struct RollerShutter;
-extern std::list<RollerShutter*> shutters;
+extern std::vector<RollerShutter*> shutters;
 
 struct RollerShutter
 {
