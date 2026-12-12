@@ -611,7 +611,7 @@ struct RollerShutter
       Stop();
   }
 
-  void Event(String args)
+  void Event(const String &args)
   {
     if(args == "config")
     {
@@ -812,24 +812,24 @@ void Switch_Event(bool & enabled, const String & args)
     enabled = false;
 }
 
-void ring(String args = "")
+void ring(const String & = "")
 {
   Dzwonek.Pulse_Milliseconds(Dzwonek_Pulse_ms);
 }
 
-void furtka(String args = "")
+void furtka(const String & = "")
 {
   Furtka_Zamek.Pulse_Milliseconds(Furtka_Zamek_Pulse_ms);
   Wiatrolap_LED.Blink();
 }
 
-void brama_gar(String args = "")
+void brama_gar(const String & = "")
 {
   // Emulate clicking button
   Garaz_Brama.Pulse_Milliseconds(Garaz_Brama_Pulse_ms);
 }
 
-void osw_wylacz(String args = "")
+void osw_wylacz(const String & = "")
 {
   Front_LED.Write        (0);
   Wiata_LED.Write        (0);
@@ -843,7 +843,7 @@ void osw_wylacz(String args = "")
   Garaz_Wentylator.Write (0);
 }
 
-void parter_up(String args = "")
+void parter_up(const String & = "")
 {
   Salon_Roleta.Move_Up();
   Jadalnia_Roleta.Move_Up();
@@ -851,7 +851,7 @@ void parter_up(String args = "")
   Kuchnia_Roleta_E.Move_Up();
 }
 
-void parter_down(String args = "")
+void parter_down(const String & = "")
 {
   Salon_Roleta.Move_Down();
   Jadalnia_Roleta.Move_Down();
@@ -859,39 +859,40 @@ void parter_down(String args = "")
   Kuchnia_Roleta_E.Move_Down();
 }
 
-std::map<String, std::function<void(String)>> event_callbacks =
+using EventCallback = void (*)(const String &);
+static const std::map<String, EventCallback> event_callbacks =
 {
-  // can be used as HTML command ip_address/control?cmd=event,xxx
-  {"osw_podjazd",    [&](String args) { Podjazd_LED.Toogle();          }},
+  // HTTP example: /control?cmd=event,salon=up,10
+  {"osw_podjazd",         [](const String &) { Podjazd_LED.Toogle(); }},
 
-  {"wentylator_gar", [&](String args) { Garaz_Wentylator.Toogle();     }},
-  {"osw_wiata",      [&](String args) { Wiata_LED.Toogle();            }},
-  {"osw_gar",        [&](String args) { Garaz_LED_1.Toogle();          }},
-  {"osw_gar_2",      [&](String args) { Garaz_LED_2.Toogle();          }},
-  {"osw_wiatrolap",  [&](String args) { Wiatrolap_LED.Toogle();        }},
-  {"osw_kot",        [&](String args) { Kotlownia_LED.Toogle();        }},
-  {"osw_korytarz",   [&](String args) { Korytarz_LED.Toogle();         }},
-  {"osw_schody",     [&](String args) { Schody_LED.Toogle();           }},
-  {"osw_pietro",     [&](String args) { Poddasze_LED.Toogle();         }},
-  {"osw_wylacz",     osw_wylacz                                         },
+  {"wentylator_gar",      [](const String &) { Garaz_Wentylator.Toogle(); }},
+  {"osw_wiata",           [](const String &) { Wiata_LED.Toogle(); }},
+  {"osw_gar",             [](const String &) { Garaz_LED_1.Toogle(); }},
+  {"osw_gar_2",           [](const String &) { Garaz_LED_2.Toogle(); }},
+  {"osw_wiatrolap",       [](const String &) { Wiatrolap_LED.Toogle(); }},
+  {"osw_kot",             [](const String &) { Kotlownia_LED.Toogle(); }},
+  {"osw_korytarz",        [](const String &) { Korytarz_LED.Toogle(); }},
+  {"osw_schody",          [](const String &) { Schody_LED.Toogle(); }},
+  {"osw_pietro",          [](const String &) { Poddasze_LED.Toogle(); }},
+  {"osw_wylacz",          osw_wylacz},
 
-  {"salon",          [&](String args) { Salon_Roleta.Event(args);      }},
-  {"jadalnia",       [&](String args) { Jadalnia_Roleta.Event(args);   }},
-  {"kuchnia_n",      [&](String args) { Kuchnia_Roleta_N.Event(args);  }},
-  {"kuchnia_e",      [&](String args) { Kuchnia_Roleta_E.Event(args);  }},
-  {"poddasze_n",     [&](String args) { Poddasze_Roleta_N.Event(args); }},
-  {"poddasze_s",     [&](String args) { Poddasze_Roleta_S.Event(args); }},
-  {"parter_up",      parter_up                                          },
-  {"parter_down",    parter_down                                        },
+  {"salon",               [](const String &args) { Salon_Roleta.Event(args); }},
+  {"jadalnia",            [](const String &args) { Jadalnia_Roleta.Event(args); }},
+  {"kuchnia_n",           [](const String &args) { Kuchnia_Roleta_N.Event(args); }},
+  {"kuchnia_e",           [](const String &args) { Kuchnia_Roleta_E.Event(args); }},
+  {"poddasze_n",          [](const String &args) { Poddasze_Roleta_N.Event(args); }},
+  {"poddasze_s",          [](const String &args) { Poddasze_Roleta_S.Event(args); }},
+  {"parter_up",           parter_up},
+  {"parter_down",         parter_down},
 
-  {"brama_gar",      brama_gar                                          },
-  {"furtka",         furtka                                             },
-  {"ring",           ring                                               },
+  {"brama_gar",           brama_gar},
+  {"furtka",              furtka},
+  {"ring",                ring},
 
-  {"doorbell_switch",    [](String args) { Switch_Event(doorbell_switch_enabled,    args); }},
-  {"garage_door_switch", [](String args) { Switch_Event(garage_door_switch_enabled, args); }},
-  {"light_switches",     [](String args) { Switch_Event(light_switches_enabled,     args); }},
-  {"shutter_switches",   [](String args) { Switch_Event(shutter_switches_enabled,   args); }}
+  {"doorbell_switch",     [](const String &args) { Switch_Event(doorbell_switch_enabled,    args); }},
+  {"garage_door_switch",  [](const String &args) { Switch_Event(garage_door_switch_enabled, args); }},
+  {"light_switches",      [](const String &args) { Switch_Event(light_switches_enabled,     args); }},
+  {"shutter_switches",    [](const String &args) { Switch_Event(shutter_switches_enabled,   args); }},
 };
 
 // It is used to decide about using lights.
