@@ -4,6 +4,7 @@
 // Central functions for GPIO handling
 // **************************************************************************/
 #include "../../_Plugin_Helper.h"
+#include "../Helpers/I2C_access.h"
 #include <array>
 
 void log(String text)
@@ -152,21 +153,47 @@ struct OutputType
     pinNames[pin] = name;
   }
 
-  bool Pulse_Milliseconds(int duration_ms)
+  // The shared GPIO_MCP_Write discards the register write results.
+  bool Write_Pin(bool high)
   {
-    // Disable timer if it set already
-    Scheduler.clearGPIOTimer(PLUGIN_MCP, pin);
+    if (pin == 0 || pin > 128)
+      return false;
 
-    bool ok = GPIO_MCP_Write(pin, 1);
-    Scheduler.setGPIOTimer(duration_ms, PLUGIN_MCP, pin, 0);
-    return ok;
+    const uint8_t address = 0x20 + (pin - 1) / 16;
+    const uint8_t bank = ((pin - 1) / 8) % 2;
+    const uint8_t directionReg = MCP23017_IODIRA + bank;
+    const uint8_t latchReg = 0x14 + bank; // OLATA / OLATB
+    const uint8_t mask = 1u << ((pin - 1) % 8);
+    uint8_t direction, latch;
+
+    // Set the output latch before enabling a pin previously configured as input.
+    if (GPIO_MCP_ReadRegister(address, directionReg, &direction) &&
+        GPIO_MCP_ReadRegister(address, latchReg, &latch) &&
+        I2C_write8_reg(address, latchReg, high ? latch | mask : latch & ~mask) &&
+        (!(direction & mask) || I2C_write8_reg(address, directionReg, direction & ~mask)))
+      return true;
+
+    addLogMove(LOG_LEVEL_ERROR, strformat(F("MCP23017: write failed on pin %u, state %d"), pin, high));
+    return false;
   }
 
-   bool Write(int8_t state)
+  bool Pulse_Milliseconds(int duration_ms)
   {
-    // Disable timer if it set already
+    if (!Write(1))
+      return false;
+
+    Scheduler.setGPIOTimer(duration_ms, PLUGIN_MCP, pin, 0);
+    return true;
+  }
+
+  bool Write(int8_t state)
+  {
+    if (!Write_Pin(state))
+      return false;
+
+    // Keep an existing automatic stop if the new command failed.
     Scheduler.clearGPIOTimer(PLUGIN_MCP, pin);
-    return GPIO_MCP_Write(pin, state);
+    return true;
   }
 
   bool Write(int8_t state, int delay_seconds)
@@ -190,7 +217,8 @@ struct OutputType
   void Blink(int duration_ms = 300)
   {
     auto latest = MCP_Get_Latest(pin);
-    GPIO_MCP_Write(pin, !latest);
+    if (!Write_Pin(!latest))
+      return;
     Scheduler.setGPIOTimer(duration_ms, PLUGIN_MCP, pin, latest);
   }
 
@@ -539,9 +567,14 @@ struct RollerShutter
   {
     if(args == "config")
     {
-      motor_down.Write(1);
+      if (!motor_down.Write(1))
+        return;
       motor_down.Write(0, 6);
-      motor_up.Write(1);
+      if (!motor_up.Write(1))
+      {
+        Stop();
+        return;
+      }
       motor_up.Write(0, 6);
     }
     else if(args == "stop")
