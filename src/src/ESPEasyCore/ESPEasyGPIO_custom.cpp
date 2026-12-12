@@ -5,6 +5,7 @@
 // **************************************************************************/
 #include "../../_Plugin_Helper.h"
 #include "../Helpers/I2C_access.h"
+#include "../Helpers/ESPEasy_time_calc.h"
 #include <array>
 
 void log(String text)
@@ -214,16 +215,67 @@ struct OutputType
     Write(MCP_Get_Latest(pin) == 0 ? 1 : 0);
   }
 
-  void Blink(int duration_ms = 300)
-  {
-    auto latest = MCP_Get_Latest(pin);
-    if (!Write_Pin(!latest))
-      return;
-    Scheduler.setGPIOTimer(duration_ms, PLUGIN_MCP, pin, latest);
-  }
-
   String name;
   uint8_t pin;
+};
+
+// Keep the blink independent of the door timeout. A new light command
+// supersedes the blink, and an expiring shutoff always takes priority.
+struct BlinkingLight : OutputType
+{
+  using OutputType::OutputType;
+
+  bool Write(int8_t state)
+  {
+    if (!OutputType::Write(state))
+      return false;
+    blinking = false;
+    offPending = false;
+    return true;
+  }
+
+  void Write(int8_t state, int delaySeconds)
+  {
+    if (state || delaySeconds <= 0)
+    {
+      Write(state);
+      return;
+    }
+    offAt = millis() + delaySeconds * 1000UL;
+    offPending = true;
+  }
+
+  void Toogle()
+  {
+    Write(!(blinking ? restore : MCP_Get_Latest(pin)));
+  }
+
+  void Blink(int duration_ms = 300)
+  {
+    if (!blinking)
+    {
+      restore = MCP_Get_Latest(pin);
+      if (!Write_Pin(!restore))
+        return;
+      blinking = true;
+    }
+    restoreAt = millis() + duration_ms;
+  }
+
+  void update()
+  {
+    if (offPending && timeOutReached(offAt))
+      Write(0);
+    else if (blinking && timeOutReached(restoreAt) && Write_Pin(restore))
+      blinking = false;
+  }
+
+private:
+  bool blinking = false;
+  bool restore = false;
+  bool offPending = false;
+  unsigned long restoreAt = 0;
+  unsigned long offAt = 0;
 };
 
 struct InputType;
@@ -465,8 +517,8 @@ private:
   bool closed = false;
 };
 
-template <typename Door>
-void Update_Door_Light(const Door &door, OutputType &light, int timeoutSeconds)
+template <typename Door, typename Light>
+void Update_Door_Light(const Door &door, Light &light, int timeoutSeconds)
 {
   if (door.Gets_Open())
     light.Write(1);
@@ -688,7 +740,7 @@ CREATE_OUTPUT(Furtka_Zamek);
 CREATE_OUTPUT(Dzwonek);
 CREATE_OUTPUT(Podjazd_LED);
 CREATE_OUTPUT(Front_LED);
-CREATE_OUTPUT(Wiatrolap_LED);
+BlinkingLight Wiatrolap_LED("Wiatrolap_LED", Wiatrolap_LED_Pin);
 CREATE_OUTPUT(Kotlownia_LED);
 CREATE_OUTPUT(Garaz_Wentylator);
 CREATE_OUTPUT(Garaz_Brama);
@@ -885,6 +937,7 @@ void GPIO_Monitor10xSec_MyHome()
       sensor->LED_Off();
   }
 
+  Wiatrolap_LED.update();
   MCP_Read_All_Pins();
 
   for (auto input : inputs)
