@@ -609,37 +609,8 @@ struct RollerShutter
     shutters.push_back(this);
   }
 
-  bool Move_Up(int duration = 60)
-  {
-    // Assure only one motor is on at a time to avoid entering shutters config mode
-    if( !motor_down.Write(0) )
-      return false;
-
-    if( !motor_up.Write(1) )
-      return false;
-
-    // Schedule disabling motor
-    if(duration > 0)
-      return motor_up.Write(0, duration);
-    else
-      return true;
-  }
-
-  bool Move_Down(int duration = 60)
-  {
-    // Assure only one motor is on at a time to avoid entering shutters config mode
-    if( !motor_up.Write(0) )
-      return false;
-
-    if( !motor_down.Write(1) )
-      return false;
-
-    // Schedule disabling motor
-    if(duration > 0)
-      return motor_down.Write(0, duration);
-    else
-      return true;
-  }
+  bool Move_Up(int seconds = 60)   { return Move(motor_up, motor_down, seconds); }
+  bool Move_Down(int seconds = 60) { return Move(motor_down, motor_up, seconds); }
 
   void Stop()
   {
@@ -709,6 +680,18 @@ struct RollerShutter
       else
         Move_Down(seconds);
     }
+  }
+
+private:
+  static bool Move(OutputType &active, OutputType &opposite, int seconds)
+  {
+    // Both directions together are reserved for configuration mode.
+    if (seconds <= 0 || seconds > 60 || !opposite.Write(0))
+      return false;
+    if (!active.Write(1))
+      return false;
+
+    return active.Write(0, seconds);
   }
 
   String name;
