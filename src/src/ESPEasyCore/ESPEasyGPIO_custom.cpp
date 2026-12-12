@@ -24,6 +24,13 @@ PinNamesMap pinNames;
 
 #ifdef USES_P009
 
+constexpr uint8_t MCP_Pin_Disabled = 0;
+
+bool MCP_Pin_Enabled(uint16_t port)
+{
+  return port != MCP_Pin_Disabled && port <= 128;
+}
+
 // The status of all pins of all MCP chips is checked periodically
 // We store the latest reading and the previous one
 _Alignas(uint64_t) uint16_t MCP_Pin_States[2][8];
@@ -31,8 +38,10 @@ _Alignas(uint64_t) uint16_t MCP_Pin_States[2][8];
 int MCP_Pin_States_Latest_Index = 0;
 int MCP_Pin_States_Previous_Index() { return (MCP_Pin_States_Latest_Index + 1) % 2; }
 
-int8_t MCP_Get(uint8_t port, int arrayIndex)
+int8_t MCP_Get(uint16_t port, int arrayIndex)
 {
+  if (!MCP_Pin_Enabled(port))
+    return -1;
   int unit = (port - 1) / 16;
   int pin  = (port - 1) % 16;
   return (MCP_Pin_States[arrayIndex % 2][unit % 8] >> pin) & 1;
@@ -78,7 +87,7 @@ uint16_t MCP_Valid_Banks = 0;
 
 bool MCP_Is_Valid(uint8_t port)
 {
-  if (port == 0 || port > 128)
+  if (!MCP_Pin_Enabled(port))
     return false;
 
   const int bank = (port - 1) / 8;
@@ -151,13 +160,14 @@ struct OutputType
     name(name),
     pin(pin)
   {
-    pinNames[pin] = name;
+    if (MCP_Pin_Enabled(pin))
+      pinNames[pin] = name;
   }
 
   // The shared GPIO_MCP_Write discards the register write results.
   bool Write_Pin(bool high)
   {
-    if (pin == 0 || pin > 128)
+    if (!MCP_Pin_Enabled(pin))
       return false;
 
     const uint8_t address = 0x20 + (pin - 1) / 16;
@@ -199,6 +209,8 @@ struct OutputType
 
   bool Write(int8_t state, int delay_seconds)
   {
+    if (!MCP_Pin_Enabled(pin))
+      return false;
     if(delay_seconds > 0)
     {
       Scheduler.setGPIOTimer(delay_seconds * 1000, PLUGIN_MCP, pin, state);
@@ -212,6 +224,8 @@ struct OutputType
 
   int8_t Read() const
   {
+    if (!MCP_Pin_Enabled(pin))
+      return -1;
     const int8_t state = GPIO_MCP_Read(pin);
     if (state < 0)
       addLogMove(LOG_LEVEL_ERROR, strformat(F("MCP23017: output read failed on pin %u"), pin));
@@ -246,6 +260,8 @@ struct BlinkingLight : OutputType
 
   void Write(int8_t state, int delaySeconds)
   {
+    if (!MCP_Pin_Enabled(pin))
+      return;
     if (state || delaySeconds <= 0)
     {
       Write(state);
@@ -300,8 +316,11 @@ struct InputType
     name(name),
     pin(pin)
   {
-    pinNames[pin] = name;
-    inputs.push_back(this);
+    if (MCP_Pin_Enabled(pin))
+    {
+      pinNames[pin] = name;
+      inputs.push_back(this);
+    }
   }
 
   bool Is_Stable()  const { return matchingSamples == MCP_Debounce_Samples; }
@@ -688,8 +707,8 @@ struct RollerShutter
 // Pins 49-64 are damaged.
 // Pins 81-96 are damaged.
 
-const uint16_t Front_LED_Pin = 0;
-const uint16_t Wiata_Przycisk_Pin = 0;
+const uint16_t Front_LED_Pin = MCP_Pin_Disabled;
+const uint16_t Wiata_Przycisk_Pin = MCP_Pin_Disabled;
 
 const uint16_t Poddasze_LED_Pin = 1;
 const uint16_t Kotlownia_LED_Pin = 2;
