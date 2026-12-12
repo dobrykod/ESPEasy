@@ -4,6 +4,7 @@
 // Central functions for GPIO handling
 // **************************************************************************/
 #include "../../_Plugin_Helper.h"
+#include <array>
 
 void log(String text)
 {
@@ -40,11 +41,6 @@ int8_t MCP_Get_Latest(uint16_t port)
   return MCP_Get(port, MCP_Pin_States_Latest_Index);
 }
 
-int8_t MCP_Get_Previous(uint16_t port)
-{
-  return MCP_Get(port, MCP_Pin_States_Latest_Index + 1);
-}
-
 // Checks for changes on all MCP pins and generates events for them
 void MCP_Send_All_Events()
 {
@@ -75,10 +71,23 @@ void MCP_Send_All_Events()
   }
 }
 
+// One bit per independently read 8-pin bank, for the current poll only.
+uint16_t MCP_Valid_Banks = 0;
+
+bool MCP_Is_Valid(uint8_t port)
+{
+  if (port == 0 || port > 128)
+    return false;
+
+  const int bank = (port - 1) / 8;
+  return (MCP_Valid_Banks & (1u << bank)) != 0;
+}
+
 void MCP_Read_All_Pins()
 {
   static bool initialized[16] = {};
   static uint32_t failures[16] = {};
+  uint16_t validBanks = 0;
   const int nextIndex = MCP_Pin_States_Previous_Index();
   auto previous = reinterpret_cast<uint8_t *>(MCP_Pin_States[MCP_Pin_States_Latest_Index]);
   auto next = reinterpret_cast<uint8_t *>(MCP_Pin_States[nextIndex]);
@@ -112,8 +121,10 @@ void MCP_Read_All_Pins()
       initialized[bank] = true;
     }
     next[bank] = value;
+    validBanks |= 1u << bank;
   }
   MCP_Pin_States_Latest_Index = nextIndex;
+  MCP_Valid_Banks = validBanks;
 }
 
 constexpr int Front_LED_Timeout_Seconds     = 30;
@@ -127,6 +138,10 @@ constexpr int Dzwonek_Pulse_ms              = 150;
 constexpr int Furtka_Zamek_Pulse_ms         = 20;
 constexpr int Furtka_LED_Pulse_ms           = 200;
 constexpr int Garaz_Brama_Pulse_ms          = 200;
+
+// Consecutive matching polls required for each input (1 disables filtering).
+constexpr uint8_t MCP_Debounce_Samples = 3;
+static_assert(MCP_Debounce_Samples > 0, "Debounce requires at least one sample");
 
 struct OutputType
 {
@@ -156,7 +171,7 @@ struct OutputType
 
   bool Write(int8_t state, int delay_seconds)
   {
-    if(delay > 0)
+    if(delay_seconds > 0)
     {
       Scheduler.setGPIOTimer(delay_seconds * 1000, PLUGIN_MCP, pin, state);
       return true;
@@ -194,167 +209,132 @@ struct InputType
   {
     pinNames[pin] = name;
     inputs.push_back(this);
-
-    // // For details see gpio_mode_range_helper:
-
-    // setMCPInputAndPullupMode(pin, true);
-
-    // const __FlashStringHelper * logPrefix  = F("MCP");
-    // const __FlashStringHelper * logPostfix = F("INPUT PULLUP");
-
-    // pluginID_t pluginID  = PLUGIN_MCP;
-    // const uint32_t key = createKey(pluginID, pin);
-    // uint8_t mode = 255;
-
-    // if (globalMapPortStatus[key].mode != PIN_MODE_OFFLINE)
-    // {
-    //   int8_t currentState;
-    //   GPIO_Read(pluginID, pin, currentState);
-
-    //   // state = currentState;
-
-    //   if (currentState == -1) {
-    //     mode = PIN_MODE_OFFLINE;
-
-    //     // state = -1;
-    //   }
-
-    //   createAndSetPortStatus_Mode_State(key, mode, currentState);
-
-    //   String log = logPrefix;
-    //   log += strformat(F(" : port#%d: MODE set to "), pin);
-    //   log += logPostfix;
-    //   log += concat(F(". Value = "), currentState);
-    //   addLog(LOG_LEVEL_INFO, log);
-    //   SendStatusOnlyIfNeeded(event, SEARCH_PIN_STATE, key, log, 0);
-    // }
   }
 
-  bool Is_High()
-  {
-    return MCP_Get_Latest(pin) == 1;
-  }
-
-  bool Is_Low()
-  {
-    return MCP_Get_Latest(pin) == 0;
-  }
-
-  bool Is_Changed()
-  {
-    return MCP_Get_Latest(pin) != MCP_Get_Previous(pin);
-  }
-
-  bool Gets_High()
-  {
-    return MCP_Get_Latest(pin) == 1 && MCP_Get_Previous(pin) == 0;
-  }
-
-  bool Gets_Low()
-  {
-    return MCP_Get_Latest(pin) == 0 && MCP_Get_Previous(pin) == 1;
-  }
+  bool Is_Stable()  const { return matchingSamples == MCP_Debounce_Samples; }
+  bool Is_High()    const { return Is_Stable() && confirmed == 1; }
+  bool Is_Low()     const { return Is_Stable() && confirmed == 0; }
+  bool Gets_High()  const { return changed && confirmed == 1; }
+  bool Gets_Low()   const { return changed && confirmed == 0; }
 
   virtual void update()
   {
-    if(Is_Low())
+    changed = false;
+    if (!MCP_Is_Valid(pin))
     {
-      if(Gets_Low())
-      {
-        MCP_Pin_Prev_Press_Duration = MCP_Pin_Press_Duration;
-        MCP_Pin_Press_Duration = 1;
-      }
-      else if(MCP_Pin_Press_Duration < UINT8_MAX)
-      {
-        MCP_Pin_Press_Duration += 1;
-      }
+      // Break the sequence and pause gesture timing.
+      matchingSamples = 0;
+      return;
     }
-    else
+
+    const int8_t sample = MCP_Get_Latest(pin);
+    if (sample != candidate)
     {
-      if(Gets_High())
-      {
-        MCP_Pin_Prev_Release_Duration = MCP_Pin_Release_Duration;
-        MCP_Pin_Release_Duration = 1;
-      }
-      else if(MCP_Pin_Release_Duration < UINT8_MAX)
-      {
-        MCP_Pin_Release_Duration += 1;
-      }
+      candidate = sample;
+      matchingSamples = 0;
+    }
+
+    if (Is_Stable())
+      return;
+
+    if (++matchingSamples == MCP_Debounce_Samples)
+    {
+      // The first confirmed level establishes a baseline without an edge.
+      changed = confirmed != Unknown && confirmed != sample;
+      confirmed = sample;
     }
   }
 
   String name;
   uint8_t pin;
 
-  // Number of consecutive calls to function "update" when the pin was in pressed / released state
-  uint8_t MCP_Pin_Press_Duration = 0;
-  uint8_t MCP_Pin_Release_Duration = 0;
-  uint8_t MCP_Pin_Prev_Press_Duration = 0;
-  uint8_t MCP_Pin_Prev_Release_Duration = 0;
+private:
+  static constexpr int8_t Unknown = -1;
+  int8_t confirmed = Unknown;
+  int8_t candidate = Unknown;
+  uint8_t matchingSamples = 0;
+  bool changed = false;
 };
 
 struct ButtonType : public InputType
 {
-  ButtonType(String name, uint8_t pin) :
-    InputType(name, pin)
+  using InputType::InputType;
+
+  // A button held at startup has no matching press. Ignore it until released.
+  bool Is_Pressed()    const { return Is_Low() && pressTicks > 0; }
+  bool Is_Released()   const { return Is_High(); }
+  bool Gets_Pressed()  const { return Gets_Low(); }
+  bool Gets_Released() const { return Gets_High() && pressTicks > 0; }
+
+  void update() override
   {
+    InputType::update();
+    if (!MCP_Is_Valid(pin))
+    {
+      // Never join two clicks across a communication outage.
+      previousShortClick = false;
+      return;
+    }
+
+    if (Gets_Pressed())
+    {
+      previousShortClick = previousShortClick && releaseTicks < DoubleClickTicks;
+      pressTicks = MCP_Debounce_Samples;
+    }
+    else if (Gets_High())
+    {
+      releaseTicks = MCP_Debounce_Samples;
+      const bool shortClick = pressTicks > 0 && pressTicks < DoubleClickTicks;
+      doubleClick = previousShortClick && shortClick;
+      previousShortClick = shortClick;
+    }
+    else if (Is_Pressed() && pressTicks < UINT8_MAX)
+      ++pressTicks;
+    else if (Is_Released() && releaseTicks < UINT8_MAX)
+      ++releaseTicks;
   }
 
-  // If the button is pressed
-  bool Is_Pressed() { return Is_Low(); }
-
-  // If the button is released
-  bool Is_Released() { return Is_High(); }
-
-  // If the button gets pressed
-  bool Gets_Pressed() { return Gets_Low(); }
-
-  // If the button gets released
-  bool Gets_Released() { return Gets_High(); }
-
-  uint8_t Press_Duration()
+  uint8_t Press_Duration() const { return Is_Pressed() ? pressTicks : 0; }
+  bool Was_Short_Click(uint8_t threshold) const { return Gets_Released() && pressTicks < threshold; }
+  bool Was_Double_Click() const { return Gets_Released() && doubleClick; }
+  bool Was_Long_Click(uint16_t min_duration_millis = 2500) const
   {
-    if(Is_Pressed())
-      return MCP_Pin_Press_Duration;
-    else
-      return 0;
+    return Gets_Released() && pressTicks > min_duration_millis / 100;
   }
 
-  // Call it on releasing the button to check if button was double clicked
-  bool Was_Double_Click()
-  {
-    // short press, short release, short press
-    return
-      MCP_Pin_Prev_Press_Duration > 0 && MCP_Pin_Prev_Press_Duration < 6 &&
-      MCP_Pin_Prev_Release_Duration > 0 && MCP_Pin_Prev_Release_Duration < 6 &&
-      MCP_Pin_Press_Duration > 0 && MCP_Pin_Press_Duration < 6;
-  }
+protected:
+  // Count stable polls, including the samples that confirmed each transition.
+  uint8_t pressTicks = 0;
+  uint8_t releaseTicks = 0;
 
-  // Call it on releasing the button to check if button was long clicked
-  bool Was_Long_Click(uint16_t min_duration_millis = 2500)
-  {
-    return MCP_Pin_Press_Duration > min_duration_millis / 100;
-  }
+private:
+  static constexpr uint8_t DoubleClickTicks = 6;
+  bool previousShortClick = false;
+  bool doubleClick = false;
 };
 
 struct MorseButtonType : public ButtonType
 {
-  MorseButtonType(String name, uint8_t pin) :
-    ButtonType(name, pin)
-  {
-  }
+  using ButtonType::ButtonType;
 
   virtual void update() override
   {
-    InputType::update();
+    ButtonType::update();
+    if (!MCP_Is_Valid(pin))
+    {
+      // Discard the partial code and any press spanning the outage.
+      pressTicks = 0;
+      press_durations.clear();
+      return;
+    }
 
     if(Gets_Released())
     {
-      press_durations.push_back(MCP_Pin_Press_Duration);
+      press_durations.push_back(pressTicks);
       if(press_durations.size() > max_length)
         press_durations.pop_front();
     }
-    else if(Is_Released() && MCP_Pin_Release_Duration > max_idle_time)
+    else if(Is_Released() && releaseTicks > max_idle_time)
     {
       // clear it if released for too long
       print();
@@ -411,23 +391,60 @@ struct MorseButtonType : public ButtonType
 
 struct DoorType : public InputType
 {
-  DoorType(String name, uint8_t pin) :
-    InputType(name, pin)
+  using InputType::InputType;
+
+  bool Is_Open()     const { return Is_High(); }
+  bool Is_Closed()   const { return Is_Low(); }
+  bool Gets_Open()   const { return Gets_High(); }
+  bool Gets_Closed() const { return Gets_Low(); }
+};
+
+template <size_t N>
+struct DoorGroup
+{
+  explicit DoorGroup(std::array<const DoorType *, N> members) : doors(members) {}
+
+  bool Is_Open()     const { return anyOpen; }
+  bool Is_Closed()   const { return allClosed; }
+  bool Gets_Open()   const { return opened; }
+  bool Gets_Closed() const { return closed; }
+
+  void update()
   {
+    anyOpen = false;
+    allClosed = true;
+    opened = false;
+    for (const auto door : doors)
+    {
+      anyOpen |= door->Is_Open();
+      allClosed &= door->Is_Closed();
+      // A second door opening is also an event.
+      opened |= door->Gets_Open();
+    }
+
+    // Unknown readings must neither close the group nor forget a prior opening.
+    closed = wasOpen && allClosed;
+    if (anyOpen || allClosed)
+      wasOpen = anyOpen;
   }
 
-  // Is door open
-  bool Is_Open() { return Is_High(); }
-
-  // Is door closed
-  bool Is_Closed() { return Is_Low(); }
-
-  // If the door gets open
-  bool Gets_Open() { return Gets_High(); }
-
-  // If the door gets closed
-  bool Gets_Closed() { return Gets_Low(); }
+private:
+  std::array<const DoorType *, N> doors;
+  bool anyOpen = false;
+  bool allClosed = false;
+  bool wasOpen = false;
+  bool opened = false;
+  bool closed = false;
 };
+
+template <typename Door>
+void Update_Door_Light(const Door &door, OutputType &light, int timeoutSeconds)
+{
+  if (door.Gets_Open())
+    light.Write(1);
+  else if (door.Gets_Closed())
+    light.Write(0, timeoutSeconds);
+}
 
 struct PirSensorSatelLuna;
 std::list<PirSensorSatelLuna*> pirSensors;
@@ -663,6 +680,10 @@ CREATE_DOOR(Kotlownia_Drzwi);
 CREATE_DOOR(Garaz_Drzwi);
 CREATE_DOOR(Wiata_Drzwi);
 
+DoorGroup<3> Wiatrolap_Doors({&Wiatrolap_Drzwi, &Front_Drzwi, &Kotlownia_Drzwi});
+DoorGroup<2> Kotlownia_Doors({&Kotlownia_Drzwi, &Garaz_Drzwi});
+DoorGroup<2> Garaz_Doors({&Wiata_Drzwi, &Garaz_Drzwi});
+
 CREATE_SHUTTER(Kuchnia_Roleta_N, 109, 110, 17, 18);
 CREATE_SHUTTER(Kuchnia_Roleta_E, 126, 125, 19, 20);
 CREATE_SHUTTER(Poddasze_Roleta_S,124, 123, 28, 27);
@@ -824,6 +845,10 @@ void GPIO_Monitor10xSec_MyHome()
   for (auto input : inputs)
     input->update();
 
+  Wiatrolap_Doors.update();
+  Kotlownia_Doors.update();
+  Garaz_Doors.update();
+
   for (auto sensor : pirSensors)
     sensor->update(nightlight);
 
@@ -840,46 +865,13 @@ void GPIO_Monitor10xSec_MyHome()
 
   if(nightlight)
   {
-    if (Wiatrolap_Drzwi.Is_Changed() || Front_Drzwi.Is_Changed() || Kotlownia_Drzwi.Is_Changed())
-    {
-      if(Wiatrolap_Drzwi.Is_Closed() && Front_Drzwi.Is_Closed() && Kotlownia_Drzwi.Is_Closed())
-        Wiatrolap_LED.Write(0, Wiatrolap_LED_Timeout_Seconds);
-      else if(Wiatrolap_Drzwi.Gets_Open() || Front_Drzwi.Gets_Open() || Kotlownia_Drzwi.Gets_Open())
-        Wiatrolap_LED.Write(1);
-    }
-
-    if (Kotlownia_Drzwi.Is_Changed() || Garaz_Drzwi.Is_Changed())
-    {
-      if(Kotlownia_Drzwi.Is_Closed() && Garaz_Drzwi.Is_Closed())
-        Kotlownia_LED.Write(0, Kotlownia_LED_Timeout_Seconds);
-      else if(Kotlownia_Drzwi.Gets_Open() || Garaz_Drzwi.Gets_Open())
-        Kotlownia_LED.Write(1);
-    }
-
-    if (Wiata_Drzwi.Is_Changed())
-    {
-      if(Wiata_Drzwi.Is_Closed())
-        Wiata_LED.Write(0, Wiata_LED_Timeout_Seconds);
-      else
-        Wiata_LED.Write(1);
-    }
-
-    if (Front_Drzwi.Is_Changed())
-    {
-      if(Front_Drzwi.Is_Closed())
-        Front_LED.Write(0, Front_LED_Timeout_Seconds);
-      else
-        Front_LED.Write(1);
-    }
+    Update_Door_Light(Wiatrolap_Doors, Wiatrolap_LED, Wiatrolap_LED_Timeout_Seconds);
+    Update_Door_Light(Kotlownia_Doors, Kotlownia_LED, Kotlownia_LED_Timeout_Seconds);
+    Update_Door_Light(Wiata_Drzwi, Wiata_LED, Wiata_LED_Timeout_Seconds);
+    Update_Door_Light(Front_Drzwi, Front_LED, Front_LED_Timeout_Seconds);
   }
 
-  if (Wiata_Drzwi.Is_Changed() || Garaz_Drzwi.Is_Changed())
-  {
-    if(Wiata_Drzwi.Is_Closed() && Garaz_Drzwi.Is_Closed())
-      Garaz_LED_1.Write(0, Garaz_LED_1_Timeout_Seconds);
-    else if(Wiata_Drzwi.Gets_Open() || Garaz_Drzwi.Gets_Open())
-      Garaz_LED_1.Write(1);
-  }
+  Update_Door_Light(Garaz_Doors, Garaz_LED_1, Garaz_LED_1_Timeout_Seconds);
 
   if(garage_door_switch_enabled)
   {
@@ -909,9 +901,11 @@ void GPIO_Monitor10xSec_MyHome()
     if(Kotlownia_Przycisk.Gets_Pressed())
       Kotlownia_LED.Toogle();
 
-    if(Garaz_Przycisk_Lewy.Press_Duration() == 10)
+    // A long press can only be recognized once the button is stable.
+    constexpr uint8_t Garage_Long_Press_Samples = MCP_Debounce_Samples > 10 ? MCP_Debounce_Samples : 10;
+    if(Garaz_Przycisk_Lewy.Press_Duration() == Garage_Long_Press_Samples)
       Garaz_LED_2.Toogle();
-    else if(Garaz_Przycisk_Lewy.Gets_Released() && Garaz_Przycisk_Lewy.Was_Long_Click(1000) == false)
+    else if(Garaz_Przycisk_Lewy.Was_Short_Click(Garage_Long_Press_Samples))
       Garaz_LED_1.Toogle();
 
     if(Wiata_Przycisk.Gets_Pressed())
