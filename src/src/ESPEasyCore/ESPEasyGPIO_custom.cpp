@@ -97,6 +97,18 @@ void MCP_Read_All_Pins()
   }
 }
 
+constexpr int Front_LED_Timeout_Seconds     = 30;
+constexpr int Garaz_LED_1_Timeout_Seconds   = 300;
+constexpr int Kotlownia_LED_Timeout_Seconds = 120;
+constexpr int PIR_LED_Timeout_Seconds       = 30;
+constexpr int Wiata_LED_Timeout_Seconds     = 300;
+constexpr int Wiatrolap_LED_Timeout_Seconds = 300;
+
+constexpr int Dzwonek_Pulse_ms              = 150;
+constexpr int Furtka_Zamek_Pulse_ms         = 20;
+constexpr int Furtka_LED_Pulse_ms           = 200;
+constexpr int Garaz_Brama_Pulse_ms          = 200;
+
 struct OutputType
 {
   OutputType(String name, uint8_t pin) :
@@ -425,7 +437,7 @@ struct PirSensorSatelLuna
     }
     else if(detection.Gets_Low())
     {
-      LED.Write(1, 30);
+      LED.Write(1, PIR_LED_Timeout_Seconds);
     }
   }
   
@@ -643,7 +655,7 @@ CREATE_PIR(Wiatrolap_PIR);
 CREATE_PIR(Poddasze_PIR);
 
 bool doorbell_switch_enabled    = true;
-bool garage_door_switch_enabled = true;
+bool garage_door_switch_enabled = false;
 bool light_switches_enabled     = true;
 bool shutter_switches_enabled   = false;
 
@@ -657,19 +669,19 @@ void Switch_Event(bool & enabled, const String & args)
 
 void ring(String args = "")
 {
-  Dzwonek.Pulse_Milliseconds(150);
+  Dzwonek.Pulse_Milliseconds(Dzwonek_Pulse_ms);
 }
 
 void furtka(String args = "")
 {
-  Furtka_Zamek.Pulse_Milliseconds(20);
+  Furtka_Zamek.Pulse_Milliseconds(Furtka_Zamek_Pulse_ms);
   Wiatrolap_LED.Blink();
 }
 
 void brama_gar(String args = "")
 {
   // Emulate clicking button
-  Garaz_Brama.Pulse_Milliseconds(200);
+  Garaz_Brama.Pulse_Milliseconds(Garaz_Brama_Pulse_ms);
 }
 
 void osw_wylacz(String args = "")
@@ -812,7 +824,7 @@ void GPIO_Monitor10xSec_MyHome()
     if (Wiatrolap_Drzwi.Is_Changed() || Front_Drzwi.Is_Changed() || Kotlownia_Drzwi.Is_Changed())
     {
       if(Wiatrolap_Drzwi.Is_Closed() && Front_Drzwi.Is_Closed() && Kotlownia_Drzwi.Is_Closed())
-        Wiatrolap_LED.Write(0, 300);
+        Wiatrolap_LED.Write(0, Wiatrolap_LED_Timeout_Seconds);
       else if(Wiatrolap_Drzwi.Gets_Open() || Front_Drzwi.Gets_Open() || Kotlownia_Drzwi.Gets_Open())
         Wiatrolap_LED.Write(1);
     }
@@ -820,7 +832,7 @@ void GPIO_Monitor10xSec_MyHome()
     if (Kotlownia_Drzwi.Is_Changed() || Garaz_Drzwi.Is_Changed())
     {
       if(Kotlownia_Drzwi.Is_Closed() && Garaz_Drzwi.Is_Closed())
-        Kotlownia_LED.Write(0, 120);
+        Kotlownia_LED.Write(0, Kotlownia_LED_Timeout_Seconds);
       else if(Kotlownia_Drzwi.Gets_Open() || Garaz_Drzwi.Gets_Open())
         Kotlownia_LED.Write(1);
     }
@@ -828,7 +840,7 @@ void GPIO_Monitor10xSec_MyHome()
     if (Wiata_Drzwi.Is_Changed())
     {
       if(Wiata_Drzwi.Is_Closed())
-        Wiata_LED.Write(0, 120);
+        Wiata_LED.Write(0, Wiata_LED_Timeout_Seconds);
       else
         Wiata_LED.Write(1);
     }
@@ -836,7 +848,7 @@ void GPIO_Monitor10xSec_MyHome()
     if (Front_Drzwi.Is_Changed())
     {
       if(Front_Drzwi.Is_Closed())
-        Front_LED.Write(0, 30);
+        Front_LED.Write(0, Front_LED_Timeout_Seconds);
       else
         Front_LED.Write(1);
     }
@@ -845,7 +857,7 @@ void GPIO_Monitor10xSec_MyHome()
   if (Wiata_Drzwi.Is_Changed() || Garaz_Drzwi.Is_Changed())
   {
     if(Wiata_Drzwi.Is_Closed() && Garaz_Drzwi.Is_Closed())
-      Garaz_LED_1.Write(0, 120);
+      Garaz_LED_1.Write(0, Garaz_LED_1_Timeout_Seconds);
     else if(Wiata_Drzwi.Gets_Open() || Garaz_Drzwi.Gets_Open())
       Garaz_LED_1.Write(1);
   }
@@ -906,7 +918,7 @@ void GPIO_Monitor10xSec_MyHome()
   {
     if(Furtka_Przycisk.Gets_Pressed())
     {
-      Furtka_LED.Pulse_Milliseconds(200);
+      Furtka_LED.Pulse_Milliseconds(Furtka_LED_Pulse_ms);
       if(Furtka_Przycisk.press_durations.size() == 0)
         ring();
     }
