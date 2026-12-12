@@ -31,59 +31,21 @@ bool MCP_Pin_Enabled(uint16_t port)
   return port != MCP_Pin_Disabled && port <= 128;
 }
 
-// The status of all pins of all MCP chips is checked periodically
-// We store the latest reading and the previous one
-_Alignas(uint64_t) uint16_t MCP_Pin_States[2][8];
-// This points to place where the latest reading is stored
-int MCP_Pin_States_Latest_Index = 0;
-int MCP_Pin_States_Previous_Index() { return (MCP_Pin_States_Latest_Index + 1) % 2; }
-
-int8_t MCP_Get(uint16_t port, int arrayIndex)
+struct MCP_Snapshot
 {
-  if (!MCP_Pin_Enabled(port))
-    return -1;
-  int unit = (port - 1) / 16;
-  int pin  = (port - 1) % 16;
-  return (MCP_Pin_States[arrayIndex % 2][unit % 8] >> pin) & 1;
-}
+  std::array<uint8_t, 16> banks{};
+  uint16_t validBanks = 0;
+};
+
+static MCP_Snapshot currentPins, previousPins;
 
 int8_t MCP_Get_Latest(uint16_t port)
 {
-  return MCP_Get(port, MCP_Pin_States_Latest_Index);
+  if (!MCP_Pin_Enabled(port))
+    return -1;
+
+  return (currentPins.banks[(port - 1) / 8] >> ((port - 1) % 8)) & 1;
 }
-
-// Checks for changes on all MCP pins and generates events for them
-void MCP_Send_All_Events()
-{
-  const int latest_index = MCP_Pin_States_Latest_Index;
-  const int previous_index = MCP_Pin_States_Previous_Index();
-
-  // Iterate all chips
-  for (int unit = 0; unit < 8; ++unit)
-  {
-    // Most of the time inputs do not change
-    // Take closer look only if status of any pin changes
-    uint16_t latest = MCP_Pin_States[latest_index][unit];
-    uint16_t previous = MCP_Pin_States[previous_index][unit];
-    uint16_t diff = latest ^ previous;
-    if(diff)
-    {
-      for (int pin = 0; pin < 16; ++pin)
-      {
-        if((diff >> pin) & 1)
-        {
-          uint16_t port = unit * 16 + pin + 1;
-          auto it_name = pinNames.find(port);
-          if(it_name != pinNames.end())
-            log(it_name->second, (latest >> pin) & 1);
-        }
-      }
-    }
-  }
-}
-
-// One bit per independently read 8-pin bank, for the current poll only.
-uint16_t MCP_Valid_Banks = 0;
 
 bool MCP_Is_Valid(uint8_t port)
 {
@@ -91,21 +53,38 @@ bool MCP_Is_Valid(uint8_t port)
     return false;
 
   const int bank = (port - 1) / 8;
-  return (MCP_Valid_Banks & (1u << bank)) != 0;
+  return (currentPins.validBanks & (1u << bank)) != 0;
+}
+
+void MCP_Send_All_Events()
+{
+  for (size_t bank = 0; bank < currentPins.banks.size(); ++bank)
+  {
+    const uint8_t diff = currentPins.banks[bank] ^ previousPins.banks[bank];
+    if (!diff)
+      continue;
+
+    for (int bit = 0; bit < 8; ++bit)
+    {
+      if (!(diff & (1u << bit)))
+        continue;
+
+      const uint8_t port = bank * 8 + bit + 1;
+      const auto name = pinNames.find(port);
+      if (name != pinNames.end())
+        log(name->second, MCP_Get_Latest(port));
+    }
+  }
 }
 
 void MCP_Read_All_Pins()
 {
   static bool initialized[16] = {};
   static uint32_t failures[16] = {};
-  uint16_t validBanks = 0;
-  const int nextIndex = MCP_Pin_States_Previous_Index();
-  auto previous = reinterpret_cast<uint8_t *>(MCP_Pin_States[MCP_Pin_States_Latest_Index]);
-  auto next = reinterpret_cast<uint8_t *>(MCP_Pin_States[nextIndex]);
-
-  // Keep the last sample for each bank whose read fails.
-  memcpy(next, previous, sizeof(MCP_Pin_States[0]));
-  for (int bank = 0; bank < 16; ++bank)
+  // Failed reads leave the previous level intact but clear its validity.
+  previousPins = currentPins;
+  currentPins.validBanks = 0;
+  for (size_t bank = 0; bank < currentPins.banks.size(); ++bank)
   {
     const uint8_t address = 0x20 + bank / 2;
     const uint8_t reg = (bank % 2 == 0) ? MCP23017_GPIOA : MCP23017_GPIOB;
@@ -128,14 +107,12 @@ void MCP_Read_All_Pins()
     // The first successful sample establishes a baseline, even after startup errors.
     if (!initialized[bank])
     {
-      previous[bank] = value;
+      previousPins.banks[bank] = value;
       initialized[bank] = true;
     }
-    next[bank] = value;
-    validBanks |= 1u << bank;
+    currentPins.banks[bank] = value;
+    currentPins.validBanks |= 1u << bank;
   }
-  MCP_Pin_States_Latest_Index = nextIndex;
-  MCP_Valid_Banks = validBanks;
 }
 
 constexpr int Front_LED_Timeout_Seconds     = 30;
@@ -935,7 +912,7 @@ void Calc_Nightlight(bool & nightlight, bool & changed)
 }
 static void Initialize_Outputs()
 {
-  // Extra call to MCP_Read_All_Pins to initialize states at MCP_Pin_States_Previous_Index
+  // Capture the raw levels before initializing outputs.
   MCP_Read_All_Pins();
 
   Spare_1.Write          (0);
