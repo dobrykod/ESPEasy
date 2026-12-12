@@ -75,26 +75,45 @@ void MCP_Send_All_Events()
   }
 }
 
-// Reads and stores MCP pins states
 void MCP_Read_All_Pins()
 {
-  // Change Latest_Index to point on the old data, we are going to override it
-  MCP_Pin_States_Latest_Index = MCP_Pin_States_Previous_Index();
-  // Latest data as uint8 array
-  uint8_t * MCP_Pin_States_Latest = (uint8_t*)MCP_Pin_States[MCP_Pin_States_Latest_Index];
+  static bool initialized[16] = {};
+  static uint32_t failures[16] = {};
+  const int nextIndex = MCP_Pin_States_Previous_Index();
+  auto previous = reinterpret_cast<uint8_t *>(MCP_Pin_States[MCP_Pin_States_Latest_Index]);
+  auto next = reinterpret_cast<uint8_t *>(MCP_Pin_States[nextIndex]);
 
-  // Read all of 8 chips
-  for (int unit = 0; unit < 8; ++unit)
+  // Keep the last sample for each bank whose read fails.
+  memcpy(next, previous, sizeof(MCP_Pin_States[0]));
+  for (int bank = 0; bank < 16; ++bank)
   {
-    // Read all pins of given chip and Update MCP_Pin_States only on successful read
-    uint8_t address = 0x20 + unit;
-    uint8_t retValue;
-    if(GPIO_MCP_ReadRegister(address, MCP23017_GPIOA, &retValue))
-      MCP_Pin_States_Latest[unit * 2] = retValue;
+    const uint8_t address = 0x20 + bank / 2;
+    const uint8_t reg = (bank % 2 == 0) ? MCP23017_GPIOA : MCP23017_GPIOB;
+    uint8_t value;
+    if (!GPIO_MCP_ReadRegister(address, reg, &value))
+    {
+      // Log once per outage, even if an expander is permanently offline.
+      if (++failures[bank] == 1)
+        addLogMove(LOG_LEVEL_ERROR, strformat(F("MCP23017: I2C read failed at 0x%02X reg 0x%02X"), address, reg));
+      continue;
+    }
 
-    if(GPIO_MCP_ReadRegister(address, MCP23017_GPIOB, &retValue))
-      MCP_Pin_States_Latest[unit * 2 + 1] = retValue;
+    if (failures[bank] > 0)
+    {
+      addLogMove(LOG_LEVEL_INFO, strformat(F("MCP23017: I2C recovered at 0x%02X reg 0x%02X after %lu failed reads"),
+                                           address, reg, static_cast<unsigned long>(failures[bank])));
+      failures[bank] = 0;
+    }
+
+    // The first successful sample establishes a baseline, even after startup errors.
+    if (!initialized[bank])
+    {
+      previous[bank] = value;
+      initialized[bank] = true;
+    }
+    next[bank] = value;
   }
+  MCP_Pin_States_Latest_Index = nextIndex;
 }
 
 constexpr int Front_LED_Timeout_Seconds     = 30;
