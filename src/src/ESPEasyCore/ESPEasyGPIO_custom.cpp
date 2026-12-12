@@ -548,21 +548,33 @@ struct RollerShutter
     {
       Stop();
     }
-    else if(args.startsWith("down"))
+    else if (args == "up")
+      Move_Up();
+    else if (args == "down")
+      Move_Down();
+    else
     {
-      auto time = args.substring(5);
-      if(time.length())
-        Move_Down(time.toInt());
+      const bool up = args.startsWith("up,");
+      if (!up && !args.startsWith("down,"))
+        return;
+
+      // Accept only whole seconds, bounded by the normal full travel time.
+      int seconds = 0;
+      for (unsigned i = up ? 3 : 5; i < args.length(); ++i)
+      {
+        if (args[i] < '0' || args[i] > '9')
+          return;
+        seconds = seconds * 10 + (args[i] - '0');
+        if (seconds > 60)
+          return;
+      }
+      if (seconds == 0)
+        return;
+
+      if (up)
+        Move_Up(seconds);
       else
-        Move_Down();
-    }
-    else if(args.startsWith("up"))
-    {
-      auto time = args.substring(3);
-      if(time.length())
-        Move_Up(time.toInt());
-      else
-        Move_Up();
+        Move_Down(seconds);
     }
   }
 
