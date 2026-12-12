@@ -51,7 +51,7 @@ bool MCP_Is_Valid(uint8_t port)
   return (currentPins.validBanks & (1u << bank)) != 0;
 }
 
-void MCP_Send_All_Events()
+void MCP_Log_Pin_Changes()
 {
   for (size_t bank = 0; bank < currentPins.banks.size(); ++bank)
   {
@@ -243,17 +243,17 @@ using EventCallback = void (*)(const String &);
 static const std::map<String, EventCallback> event_callbacks =
 {
   // HTTP example: /control?cmd=event,salon=up,10
-  {"osw_podjazd",         [](const String &) { Podjazd_LED.Toogle(); }},
+  {"osw_podjazd",         [](const String &) { Podjazd_LED.Toggle(); }},
 
-  {"wentylator_gar",      [](const String &) { Garaz_Wentylator.Toogle(); }},
-  {"osw_wiata",           [](const String &) { Wiata_LED.Toogle(); }},
-  {"osw_gar",             [](const String &) { Garaz_LED_1.Toogle(); }},
-  {"osw_gar_2",           [](const String &) { Garaz_LED_2.Toogle(); }},
-  {"osw_wiatrolap",       [](const String &) { Wiatrolap_LED.Toogle(); }},
-  {"osw_kot",             [](const String &) { Kotlownia_LED.Toogle(); }},
-  {"osw_korytarz",        [](const String &) { Korytarz_LED.Toogle(); }},
-  {"osw_schody",          [](const String &) { Schody_LED.Toogle(); }},
-  {"osw_pietro",          [](const String &) { Poddasze_LED.Toogle(); }},
+  {"wentylator_gar",      [](const String &) { Garaz_Wentylator.Toggle(); }},
+  {"osw_wiata",           [](const String &) { Wiata_LED.Toggle(); }},
+  {"osw_gar",             [](const String &) { Garaz_LED_1.Toggle(); }},
+  {"osw_gar_2",           [](const String &) { Garaz_LED_2.Toggle(); }},
+  {"osw_wiatrolap",       [](const String &) { Wiatrolap_LED.Toggle(); }},
+  {"osw_kot",             [](const String &) { Kotlownia_LED.Toggle(); }},
+  {"osw_korytarz",        [](const String &) { Korytarz_LED.Toggle(); }},
+  {"osw_schody",          [](const String &) { Schody_LED.Toggle(); }},
+  {"osw_pietro",          [](const String &) { Poddasze_LED.Toggle(); }},
   {"osw_wylacz",          osw_wylacz},
 
   {"salon",               [](const String &args) { Salon_Roleta.Event(args); }},
@@ -276,7 +276,7 @@ static const std::map<String, EventCallback> event_callbacks =
 };
 
 // It is used to decide about using lights.
-void Calc_Nightlight(bool & nightlight, bool & changed)
+void Update_Nightlight(bool & nightlight, bool & changed)
 {
   // minutes since midnight
   int m_sunrise = node_time.sunRise.tm_hour  * 60 + node_time.sunRise.tm_min;
@@ -365,13 +365,13 @@ static void Handle_Garage_Door_Switch()
 static void Handle_Light_Switches()
 {
   if(Kominek_Przycisk_Lewy.Gets_Pressed())
-    Korytarz_LED.Toogle();
+    Korytarz_LED.Toggle();
 
   if(Kominek_Przycisk_Prawy.Gets_Pressed())
-    Wiatrolap_LED.Toogle();
+    Wiatrolap_LED.Toggle();
 
   if(Wiatrolap_Przycisk_5.Gets_Pressed())
-    Wiatrolap_LED.Toogle();
+    Wiatrolap_LED.Toggle();
 
   if(// Press two buttons at the same time
     (Wiatrolap_Przycisk_1.Gets_Pressed() && Wiatrolap_Przycisk_3.Is_Pressed()) ||
@@ -382,32 +382,32 @@ static void Handle_Light_Switches()
   }
 
   if(Kotlownia_Przycisk.Gets_Pressed())
-    Kotlownia_LED.Toogle();
+    Kotlownia_LED.Toggle();
 
   // A long press can only be recognized once the button is stable.
   constexpr uint8_t Garage_Long_Press_Samples = MCP_Debounce_Samples > 10 ? MCP_Debounce_Samples : 10;
   if(Garaz_Przycisk_Lewy.Press_Duration() == Garage_Long_Press_Samples)
-    Garaz_LED_2.Toogle();
+    Garaz_LED_2.Toggle();
   else if(Garaz_Przycisk_Lewy.Was_Short_Click(Garage_Long_Press_Samples))
-    Garaz_LED_1.Toogle();
+    Garaz_LED_1.Toggle();
 
   if(Wiata_Przycisk.Gets_Pressed())
-    Wiata_LED.Toogle();
+    Wiata_LED.Toggle();
 
   if(Schody_Przycisk_Lewy_Parter.Gets_Pressed())
-    Schody_LED.Toogle();
+    Schody_LED.Toggle();
 
   if(Schody_Przycisk_Prawy_Parter.Gets_Pressed())
-    Korytarz_LED.Toogle();
+    Korytarz_LED.Toggle();
 
   if(Schody_Przycisk_Lewy_Poddasze.Gets_Pressed())
-    Schody_LED.Toogle();
+    Schody_LED.Toggle();
 
   if(Schody_Przycisk_Prawy_Poddasze.Gets_Pressed())
-    Poddasze_LED.Toogle();
+    Poddasze_LED.Toggle();
 
   if(Poddasze_Przycisk_1.Gets_Pressed() || Poddasze_Przycisk_2.Gets_Pressed())
-    Poddasze_LED.Toogle();
+    Poddasze_LED.Toggle();
 }
 
 static void Handle_Doorbell_Switch()
@@ -431,6 +431,28 @@ static void Handle_Shutter_Switches()
     shutter->Update_Buttons();
 }
 
+static void Handle_Home_Event(const String& event)
+{
+  int index = event.indexOf('=');
+
+  String cmd;
+  String arg;
+
+  if(index > 0)
+  {
+    cmd = event.substring(0, index);
+    arg = event.substring(index + 1);
+  }
+  else
+  {
+    cmd = event;
+  }
+
+  auto it = event_callbacks.find(cmd);
+  if(it != event_callbacks.end())
+    it->second(arg);
+}
+
 #endif
 
 void GPIO_Monitor10xSec_MyHome()
@@ -439,7 +461,7 @@ void GPIO_Monitor10xSec_MyHome()
   static bool nightlight = true;
   static bool initialized = false;
   bool nightlight_changed;
-  Calc_Nightlight(nightlight, nightlight_changed);
+  Update_Nightlight(nightlight, nightlight_changed);
 
   if (!initialized)
   {
@@ -451,7 +473,7 @@ void GPIO_Monitor10xSec_MyHome()
   Update_Inputs();
   Update_Door_Groups();
   Update_PIR_Sensors(nightlight);
-  MCP_Send_All_Events();
+  MCP_Log_Pin_Changes();
 
   if (nightlight_changed)
     Handle_Nightlight_Change(nightlight);
@@ -472,23 +494,6 @@ void GPIO_Monitor10xSec_MyHome()
 void Event_Hook(const String& event)
 {
 #ifdef USES_P009
-  int index = event.indexOf('=');
-
-  String cmd;
-  String arg;
-
-  if(index > 0)
-  {
-    cmd = event.substring(0, index);
-    arg = event.substring(index + 1);
-  }
-  else
-  {
-    cmd = event;
-  }
-
-  auto it = event_callbacks.find(cmd);
-  if(it != event_callbacks.end())
-    it->second(arg);
+  Handle_Home_Event(event);
 #endif
 }

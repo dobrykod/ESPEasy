@@ -96,7 +96,7 @@ struct OutputType
     return state;
   }
 
-  void Toogle()
+  void Toggle()
   {
     const int8_t state = Read();
     if (state >= 0)
@@ -135,7 +135,7 @@ struct BlinkingLight : OutputType
     offPending = true;
   }
 
-  void Toogle()
+  void Toggle()
   {
     const int8_t state = blinking ? restore : Read();
     if (state >= 0)
