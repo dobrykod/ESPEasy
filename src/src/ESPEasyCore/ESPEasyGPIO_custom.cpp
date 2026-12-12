@@ -934,65 +934,60 @@ void Calc_Nightlight(bool & nightlight, bool & changed)
   changed = (nightlight != new_value);
   nightlight = new_value;
 }
-#endif
-
-// Check all pins for my home here instead of doing it only via rule files
-void GPIO_Monitor10xSec_MyHome()
+static void Initialize_Outputs()
 {
-#ifdef USES_P009
-  static bool nightlight = true;
-  bool nightlight_changed;
-  Calc_Nightlight(nightlight, nightlight_changed);
+  // Extra call to MCP_Read_All_Pins to initialize states at MCP_Pin_States_Previous_Index
+  MCP_Read_All_Pins();
 
-  static bool initialize = true;
-  if(initialize)
-  {
-    initialize = false;
-    // To trigger events related to nightlight changes
-    nightlight_changed = true;
-    // Extra call to MCP_Read_All_Pins to initialize states at MCP_Pin_States_Previous_Index
-    MCP_Read_All_Pins();
+  Spare_1.Write          (0);
+  Spare_2.Write          (0);
+  Podjazd_LED.Write      (1);
+  Garaz_Brama_Sec.Write  (1);
+  Garaz_Wentylator.Write (0);
+  Front_LED.Write        (0);
+  Furtka_Zamek.Write     (0);
+  Dzwonek.Write          (0);
 
-    Spare_1.Write          (0);
-    Spare_2.Write          (0);
-    Podjazd_LED.Write      (1);
-    Garaz_Brama_Sec.Write  (1);
-    Garaz_Wentylator.Write (0);
-    Front_LED.Write        (0);
-    Furtka_Zamek.Write     (0);
-    Dzwonek.Write          (0);
+  for(auto shutter : shutters)
+    shutter->Stop();
 
-    for(auto shutter : shutters)
-      shutter->Stop();
-      
-    for (auto sensor : pirSensors)
-      sensor->LED_Off();
-  }
+  for (auto sensor : pirSensors)
+    sensor->LED_Off();
+}
 
+static void Update_Inputs()
+{
   Wiatrolap_LED.update();
   MCP_Read_All_Pins();
 
   for (auto input : inputs)
     input->update();
+}
 
+static void Update_Door_Groups()
+{
   Wiatrolap_Doors.update();
   Kotlownia_Doors.update();
   Garaz_Doors.update();
+}
 
+static void Update_PIR_Sensors(bool nightlight)
+{
   for (auto sensor : pirSensors)
     sensor->update(nightlight);
+}
 
-  MCP_Send_All_Events();
+static void Handle_Nightlight_Change(bool nightlight)
+{
+  if(nightlight == false)
+    osw_wylacz();
 
-  if(nightlight_changed)
-  {
-    if(nightlight == false)
-      osw_wylacz();
-      
-    for (auto sensor : pirSensors)
-      sensor->LED_Off();
-  }
+  for (auto sensor : pirSensors)
+    sensor->LED_Off();
+}
 
+static void Handle_Door_Lights(bool nightlight)
+{
   if(nightlight)
   {
     Update_Door_Light(Wiatrolap_Doors, Wiatrolap_LED, Wiatrolap_LED_Timeout_Seconds);
@@ -1002,104 +997,141 @@ void GPIO_Monitor10xSec_MyHome()
   }
 
   Update_Door_Light(Garaz_Doors, Garaz_LED_1, Garaz_LED_1_Timeout_Seconds);
+}
 
-  if(garage_door_switch_enabled)
+static void Handle_Garage_Door_Switch()
+{
+  if(Garaz_Przycisk_Prawy.Gets_Pressed())
+    brama_gar();
+}
+
+static void Handle_Light_Switches()
+{
+  if(Kominek_Przycisk_Lewy.Gets_Pressed())
+    Korytarz_LED.Toogle();
+
+  if(Kominek_Przycisk_Prawy.Gets_Pressed())
+    Wiatrolap_LED.Toogle();
+
+  if(Wiatrolap_Przycisk_5.Gets_Pressed())
+    Wiatrolap_LED.Toogle();
+
+  if(// Press two buttons at the same time
+    (Wiatrolap_Przycisk_1.Gets_Pressed() && Wiatrolap_Przycisk_3.Is_Pressed()) ||
+    (Wiatrolap_Przycisk_3.Gets_Pressed() && Wiatrolap_Przycisk_1.Is_Pressed())
+    )
   {
-    if(Garaz_Przycisk_Prawy.Gets_Pressed())
-      brama_gar();
+    furtka();
   }
 
-  if(light_switches_enabled)
+  if(Kotlownia_Przycisk.Gets_Pressed())
+    Kotlownia_LED.Toogle();
+
+  // A long press can only be recognized once the button is stable.
+  constexpr uint8_t Garage_Long_Press_Samples = MCP_Debounce_Samples > 10 ? MCP_Debounce_Samples : 10;
+  if(Garaz_Przycisk_Lewy.Press_Duration() == Garage_Long_Press_Samples)
+    Garaz_LED_2.Toogle();
+  else if(Garaz_Przycisk_Lewy.Was_Short_Click(Garage_Long_Press_Samples))
+    Garaz_LED_1.Toogle();
+
+  if(Wiata_Przycisk.Gets_Pressed())
+    Wiata_LED.Toogle();
+
+  if(Schody_Przycisk_Lewy_Parter.Gets_Pressed())
+    Schody_LED.Toogle();
+
+  if(Schody_Przycisk_Prawy_Parter.Gets_Pressed())
+    Korytarz_LED.Toogle();
+
+  if(Schody_Przycisk_Lewy_Poddasze.Gets_Pressed())
+    Schody_LED.Toogle();
+
+  if(Schody_Przycisk_Prawy_Poddasze.Gets_Pressed())
+    Poddasze_LED.Toogle();
+
+  if(Poddasze_Przycisk_1.Gets_Pressed() || Poddasze_Przycisk_2.Gets_Pressed())
+    Poddasze_LED.Toogle();
+}
+
+static void Handle_Doorbell_Switch()
+{
+  if(Furtka_Przycisk.Gets_Pressed())
   {
-    if(Kominek_Przycisk_Lewy.Gets_Pressed())
-      Korytarz_LED.Toogle();
-
-    if(Kominek_Przycisk_Prawy.Gets_Pressed())
-      Wiatrolap_LED.Toogle();
-
-    if(Wiatrolap_Przycisk_5.Gets_Pressed())
-      Wiatrolap_LED.Toogle();
-
-    if(// Press two buttons at the same time
-      (Wiatrolap_Przycisk_1.Gets_Pressed() && Wiatrolap_Przycisk_3.Is_Pressed()) ||
-      (Wiatrolap_Przycisk_3.Gets_Pressed() && Wiatrolap_Przycisk_1.Is_Pressed())
-      )
-    {
+    Furtka_LED.Pulse_Milliseconds(Furtka_LED_Pulse_ms);
+    if(Furtka_Przycisk.press_durations.size() == 0)
+      ring();
+  }
+  else if(Furtka_Przycisk.Gets_Released())
+  {
+    if(Furtka_Przycisk.check(Furtka_Code))
       furtka();
-    }
-
-    if(Kotlownia_Przycisk.Gets_Pressed())
-      Kotlownia_LED.Toogle();
-
-    // A long press can only be recognized once the button is stable.
-    constexpr uint8_t Garage_Long_Press_Samples = MCP_Debounce_Samples > 10 ? MCP_Debounce_Samples : 10;
-    if(Garaz_Przycisk_Lewy.Press_Duration() == Garage_Long_Press_Samples)
-      Garaz_LED_2.Toogle();
-    else if(Garaz_Przycisk_Lewy.Was_Short_Click(Garage_Long_Press_Samples))
-      Garaz_LED_1.Toogle();
-
-    if(Wiata_Przycisk.Gets_Pressed())
-      Wiata_LED.Toogle();
-
-    if(Schody_Przycisk_Lewy_Parter.Gets_Pressed())
-      Schody_LED.Toogle();
-
-    if(Schody_Przycisk_Prawy_Parter.Gets_Pressed())
-      Korytarz_LED.Toogle();
-
-    if(Schody_Przycisk_Lewy_Poddasze.Gets_Pressed())
-      Schody_LED.Toogle();
-
-    if(Schody_Przycisk_Prawy_Poddasze.Gets_Pressed())
-      Poddasze_LED.Toogle();
-
-    if(Poddasze_Przycisk_1.Gets_Pressed() || Poddasze_Przycisk_2.Gets_Pressed())
-      Poddasze_LED.Toogle();
   }
+}
 
-  if(doorbell_switch_enabled)
+static void Handle_Shutter_Switches()
+{
+  for(auto shutter : shutters)
   {
-    if(Furtka_Przycisk.Gets_Pressed())
+    if(shutter->button_up.Gets_Released())
     {
-      Furtka_LED.Pulse_Milliseconds(Furtka_LED_Pulse_ms);
-      if(Furtka_Przycisk.press_durations.size() == 0)
-        ring();
+      if(shutter->button_up.Was_Long_Click() || shutter->button_up.Was_Double_Click())
+        shutter->Move_Up(60);
+      else
+        shutter->Stop();
     }
-    else if(Furtka_Przycisk.Gets_Released())
+    else if(shutter->button_up.Gets_Pressed())
     {
-      if(Furtka_Przycisk.check(Furtka_Code))
-        furtka();
+      shutter->Move_Up();
     }
+    else if(shutter->button_down.Gets_Released())
+    {
+      if(shutter->button_down.Was_Long_Click() || shutter->button_down.Was_Double_Click())
+        shutter->Move_Down(60);
+      else
+        shutter->Stop();
+    }
+    else if(shutter->button_down.Gets_Pressed())
+    {
+      shutter->Move_Down();
+    }
+  }
+}
+
+#endif
+
+void GPIO_Monitor10xSec_MyHome()
+{
+#ifdef USES_P009
+  static bool nightlight = true;
+  static bool initialized = false;
+  bool nightlight_changed;
+  Calc_Nightlight(nightlight, nightlight_changed);
+
+  if (!initialized)
+  {
+    Initialize_Outputs();
+    initialized = true;
+    nightlight_changed = true;
   }
 
-  if(shutter_switches_enabled)
-  {
-    for(auto shutter : shutters)
-    {
-      if(shutter->button_up.Gets_Released())
-      {
-        if(shutter->button_up.Was_Long_Click() || shutter->button_up.Was_Double_Click())
-          shutter->Move_Up(60);
-        else
-          shutter->Stop();
-      }
-      else if(shutter->button_up.Gets_Pressed())
-      {
-        shutter->Move_Up();
-      }
-      else if(shutter->button_down.Gets_Released())
-      {
-        if(shutter->button_down.Was_Long_Click() || shutter->button_down.Was_Double_Click())
-          shutter->Move_Down(60);
-        else
-          shutter->Stop();
-      }
-      else if(shutter->button_down.Gets_Pressed())
-      {
-        shutter->Move_Down();
-      }
-    }
-  }
+  Update_Inputs();
+  Update_Door_Groups();
+  Update_PIR_Sensors(nightlight);
+  MCP_Send_All_Events();
+
+  if (nightlight_changed)
+    Handle_Nightlight_Change(nightlight);
+
+  Handle_Door_Lights(nightlight);
+
+  if (garage_door_switch_enabled)
+    Handle_Garage_Door_Switch();
+  if (light_switches_enabled)
+    Handle_Light_Switches();
+  if (doorbell_switch_enabled)
+    Handle_Doorbell_Switch();
+  if (shutter_switches_enabled)
+    Handle_Shutter_Switches();
 #endif
 }
 
