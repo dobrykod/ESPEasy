@@ -80,6 +80,9 @@ constexpr int Furtka_Zamek_Pulse_ms         = 20;
 constexpr int Furtka_LED_Pulse_ms           = 200;
 constexpr int Garaz_Brama_Pulse_ms          = 200;
 
+// One poll per ESPEasy 50 Hz tick. Used to convert gesture durations to milliseconds.
+constexpr uint16_t MCP_Poll_Interval_ms = 20;
+
 // Consecutive matching polls required for each input (1 disables filtering).
-constexpr uint8_t MCP_Debounce_Samples = 3;
+constexpr uint8_t MCP_Debounce_Samples = 5;
 static_assert(MCP_Debounce_Samples > 0, "Debounce requires at least one sample");

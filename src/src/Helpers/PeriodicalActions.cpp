@@ -9,6 +9,7 @@
 #include "../DataTypes/ESPEasy_plugin_functions.h"
 #include "../ESPEasyCore/Controller.h"
 #include "../ESPEasyCore/ESPEasyGPIO.h"
+#include "../ESPEasyCore/ESPEasyGPIO_custom.h"
 #include "../ESPEasyCore/ESPEasy_Log.h"
 #include "../ESPEasyCore/ESPEasyNetwork.h"
 #include "../ESPEasyCore/ESPEasyWifi.h"
@@ -54,6 +55,8 @@
 \*********************************************************************************************/
 
 void run50TimesPerSecond() {
+  GPIO_Monitor_MyHome_50Hz_Tick();
+
   String dummy;
   {
     START_TIMER;

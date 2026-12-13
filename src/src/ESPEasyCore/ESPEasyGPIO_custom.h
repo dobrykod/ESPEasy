@@ -2,6 +2,6 @@
 #define ESPEASYCORE_ESPEASYGPIO_CUSTOM_H
 
 void Event_Hook(const String& event);
-void GPIO_Monitor10xSec_MyHome();
+void GPIO_Monitor_MyHome_50Hz_Tick();
 
 #endif

@@ -384,8 +384,8 @@ static void Handle_Light_Switches()
   if(Kotlownia_Przycisk.Gets_Pressed())
     Kotlownia_LED.Toggle();
 
-  // A long press can only be recognized once the button is stable.
-  constexpr uint8_t Garage_Long_Press_Samples = MCP_Debounce_Samples > 10 ? MCP_Debounce_Samples : 10;
+  constexpr unsigned holdSamples = (1000 + MCP_Poll_Interval_ms - 1) / MCP_Poll_Interval_ms;
+  constexpr unsigned Garage_Long_Press_Samples = holdSamples < MCP_Debounce_Samples ? MCP_Debounce_Samples : holdSamples;
   if(Garaz_Przycisk_Lewy.Press_Duration() == Garage_Long_Press_Samples)
     Garaz_LED_2.Toggle();
   else if(Garaz_Przycisk_Lewy.Was_Short_Click(Garage_Long_Press_Samples))
@@ -455,7 +455,7 @@ static void Handle_Home_Event(const String& event)
 
 #endif
 
-void GPIO_Monitor10xSec_MyHome()
+void GPIO_Monitor_MyHome_50Hz_Tick()
 {
 #ifdef USES_P009
   static bool nightlight = true;

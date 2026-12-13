@@ -254,13 +254,13 @@ struct ButtonType : public InputType
 
     if (Gets_Pressed())
     {
-      previousShortClick = previousShortClick && releaseTicks < DoubleClickTicks;
+      previousShortClick = previousShortClick && releaseTicks * MCP_Poll_Interval_ms < DoubleClick_ms;
       pressTicks = MCP_Debounce_Samples;
     }
     else if (Gets_High())
     {
       releaseTicks = MCP_Debounce_Samples;
-      const bool shortClick = pressTicks > 0 && pressTicks < DoubleClickTicks;
+      const bool shortClick = pressTicks > 0 && pressTicks * MCP_Poll_Interval_ms < DoubleClick_ms;
       doubleClick = previousShortClick && shortClick;
       previousShortClick = shortClick;
     }
@@ -275,7 +275,7 @@ struct ButtonType : public InputType
   bool Was_Double_Click() const { return Gets_Released() && doubleClick; }
   bool Was_Long_Click(uint16_t min_duration_millis = 2500) const
   {
-    return Gets_Released() && pressTicks > min_duration_millis / 100;
+    return Gets_Released() && pressTicks * MCP_Poll_Interval_ms > min_duration_millis;
   }
 
 protected:
@@ -284,7 +284,7 @@ protected:
   uint8_t releaseTicks = 0;
 
 private:
-  static constexpr uint8_t DoubleClickTicks = 6;
+  static constexpr uint16_t DoubleClick_ms = 600;
   bool previousShortClick = false;
   bool doubleClick = false;
 };
@@ -310,7 +310,7 @@ struct MorseButtonType : public ButtonType
       if(press_durations.size() > max_length)
         press_durations.pop_front();
     }
-    else if(Is_Released() && releaseTicks > max_idle_time)
+    else if(Is_Released() && releaseTicks * MCP_Poll_Interval_ms > max_idle_ms)
     {
       // clear it if released for too long
       print();
@@ -326,7 +326,7 @@ struct MorseButtonType : public ButtonType
 
       for(auto x : press_durations)
       {
-        if(x > max_dot_time)
+        if(x * MCP_Poll_Interval_ms > max_dot_ms)
           text += "-";
         else
           text += ".";
@@ -349,7 +349,7 @@ struct MorseButtonType : public ButtonType
 
     while(it_pattern != pattern.rend())
     {
-      if( (*it_pattern > 0) != (*it_duration > max_dot_time) )
+      if( (*it_pattern > 0) != (*it_duration * MCP_Poll_Interval_ms > max_dot_ms) )
         return false;
 
       it_duration++;
@@ -359,8 +359,8 @@ struct MorseButtonType : public ButtonType
     return true;
   }
 
-  const uint8_t max_idle_time = 30; // in deciseconds
-  const uint8_t max_dot_time  =  6; // in deciseconds
+  static constexpr uint16_t max_idle_ms = 3000;
+  static constexpr uint16_t max_dot_ms  = 600;
   uint8_t max_length = 10;
   std::list<uint8_t> press_durations;
 };
